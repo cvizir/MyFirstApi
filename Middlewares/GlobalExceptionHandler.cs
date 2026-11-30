@@ -19,24 +19,44 @@ public class GlobalExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
-        // 1. 在後端終端機記錄完整的錯誤細節（含堆疊追蹤），方便除錯
-        _logger.LogError(exception, "發生未預期的伺服器錯誤：{Message}", exception.Message);
+        // 1. 依據例外類型，對應不同的 HTTP 狀態碼與標題
+        var (statusCode, title) = exception switch
+        {
+            InvalidOperationException => (StatusCodes.Status400BadRequest, "商業邏輯驗證失敗"),
+            ArgumentException => (StatusCodes.Status400BadRequest, "請求參數錯誤"),
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "找不到指定的資源"),
+            UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "未授權的存取"),
+            _ => (StatusCodes.Status500InternalServerError, "伺服器內部錯誤")
+        };
 
-        // 2. 組合統一的 JSON 錯誤格式
+        // 2. 分級記錄日誌：500 記錄 Error（含堆疊追蹤），4xx 僅記錄 Warning
+        if (statusCode >= 500)
+        {
+            _logger.LogError(exception, "發生未預期的伺服器錯誤：{Message}", exception.Message);
+        }
+        else
+        {
+            _logger.LogWarning("商業邏輯或請求錯誤 ({StatusCode})：{Message}", statusCode, exception.Message);
+        }
+
+        // 3. 組合回傳的 ProblemDetails
+        // 4xx 屬於明確的商業提示，正式環境也應回傳給前端；500 則在正式環境隱藏細節
+        var detail = (statusCode >= 500 && !_env.IsDevelopment())
+            ? "系統發生未預期錯誤，請稍後再試。"
+            : exception.Message;
+
         var problemDetails = new ProblemDetails
         {
-            Status = StatusCodes.Status500InternalServerError,
-            Title = "伺服器內部錯誤",
-            // 開發環境顯示實際錯誤訊息；正式環境則隱藏細節，避免洩漏資料庫或程式結構
-            Detail = _env.IsDevelopment() ? exception.Message : "系統發生未預期錯誤，請稍後再試。",
+            Status = statusCode,
+            Title = title,
+            Detail = detail,
             Instance = httpContext.Request.Path
         };
 
-        // 3. 設定 HTTP 狀態碼為 500 並回傳 JSON
-        httpContext.Response.StatusCode = problemDetails.Status.Value;
+        // 4. 寫入回應狀態碼與 JSON
+        httpContext.Response.StatusCode = statusCode;
         await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
 
-        // 回傳 true 代表錯誤已攔截並處理完畢
         return true;
     }
 }
