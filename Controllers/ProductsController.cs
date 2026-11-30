@@ -27,22 +27,13 @@ public class ProductsController : ControllerBase
         var products = await _productService.GetAllProductsAsync();
         return Ok(products);
     }
-
+    
     [HttpPost]
     public async Task<IActionResult> Create(CreateProductRequest request)
     {
-        // 1. 執行 FluentValidation 驗證
-        var validationResult = await _createValidator.ValidateAsync(request);
-        if (!validationResult.IsValid)
-        {
-            return BadRequest(validationResult.Errors.Select(e => new
-            {
-                field = e.PropertyName,
-                message = e.ErrorMessage
-            }));
-        }
+        // 驗證失敗時會直接拋出 FluentValidation.ValidationException
+        await _createValidator.ValidateAndThrowAsync(request);
 
-        // 2. 交由 Service 執行商業邏輯與寫入資料庫
         var created = await _productService.CreateProductAsync(request);
         return Ok(created);
     }

@@ -1,3 +1,4 @@
+using FluentValidation; // 引入 FluentValidation
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
 using MyFirstApi.Exceptions;
@@ -23,6 +24,7 @@ public class GlobalExceptionHandler : IExceptionHandler
         // 1. 依據例外類型，決定 HTTP 狀態碼、標題與專屬 errorCode
         var (statusCode, title, errorCode) = exception switch
         {
+            ValidationException => (StatusCodes.Status400BadRequest, "欄位驗證失敗", ErrorCodes.ValidationFailed),
             BusinessException bEx => (bEx.StatusCode, "商業邏輯驗證失敗", bEx.ErrorCode),
             ArgumentException => (StatusCodes.Status400BadRequest, "請求參數錯誤", ErrorCodes.InvalidParameter),
             KeyNotFoundException => (StatusCodes.Status404NotFound, "找不到指定的資源", ErrorCodes.ProductNotFound),
@@ -37,13 +39,16 @@ public class GlobalExceptionHandler : IExceptionHandler
         }
         else
         {
-            _logger.LogWarning("商業邏輯或請求錯誤 ({StatusCode}) [{ErrorCode}]：{Message}", statusCode, errorCode, exception.Message);
+            _logger.LogWarning("請求或驗證錯誤 ({StatusCode}) [{ErrorCode}]：{Message}", statusCode, errorCode, exception.Message);
         }
 
-        // 3. 組合 ProblemDetails 並透過 Extensions 加入自訂欄位
-        var detail = (statusCode >= 500 && !_env.IsDevelopment())
-            ? "系統發生未預期錯誤，請稍後再試。"
-            : exception.Message;
+        // 3. 決定 detail 內容（ValidationException 預設的 Message 太冗長，改用簡短提示）
+        var detail = exception switch
+        {
+            ValidationException => "輸入的資料未通過驗證，請檢查 errors 欄位。",
+            _ when statusCode >= 500 && !_env.IsDevelopment() => "系統發生未預期錯誤，請稍後再試。",
+            _ => exception.Message
+        };
 
         var problemDetails = new ProblemDetails
         {
@@ -53,10 +58,23 @@ public class GlobalExceptionHandler : IExceptionHandler
             Instance = httpContext.Request.Path
         };
 
-        // Extensions 裡的鍵值會直接攤平在 JSON 最外層
+        // 統一附上 errorCode
         problemDetails.Extensions["errorCode"] = errorCode;
 
-        // 4. 回傳 JSON
+        // 4. 若為 FluentValidation 錯誤，將各欄位的錯誤分組後放進 errors 屬性
+        if (exception is ValidationException validationEx)
+        {
+            var errors = validationEx.Errors
+                .GroupBy(e => e.PropertyName)
+                .ToDictionary(
+                    g => g.Key,
+                    g => g.Select(e => e.ErrorMessage).ToArray()
+                );
+
+            problemDetails.Extensions["errors"] = errors;
+        }
+
+        // 5. 回傳 JSON
         httpContext.Response.StatusCode = statusCode;
         await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
 
