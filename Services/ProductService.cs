@@ -1,6 +1,7 @@
 using MyFirstApi.Interfaces;
 using MyFirstApi.Models;
 using MyFirstApi.Requests;
+using MyFirstApi.Exceptions;
 
 namespace MyFirstApi.Services;
 
@@ -28,7 +29,10 @@ public class ProductService : IProductService
         // 商業邏輯範例：檢查商品名稱是否重複
         if (await _repository.ExistsByNameAsync(request.Name))
         {
-            throw new InvalidOperationException($"商品名稱「{request.Name}」已存在");
+            throw new BusinessException(
+                ErrorCodes.ProductNameExists,
+                $"商品名稱「{request.Name}」已存在",
+                StatusCodes.Status400BadRequest);
         }
 
         var product = new Product

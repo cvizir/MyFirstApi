@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
+using MyFirstApi.Exceptions;
 
 namespace MyFirstApi.Middlewares;
 
@@ -19,28 +20,27 @@ public class GlobalExceptionHandler : IExceptionHandler
         Exception exception,
         CancellationToken cancellationToken)
     {
-        // 1. 依據例外類型，對應不同的 HTTP 狀態碼與標題
-        var (statusCode, title) = exception switch
+        // 1. 依據例外類型，決定 HTTP 狀態碼、標題與專屬 errorCode
+        var (statusCode, title, errorCode) = exception switch
         {
-            InvalidOperationException => (StatusCodes.Status400BadRequest, "商業邏輯驗證失敗"),
-            ArgumentException => (StatusCodes.Status400BadRequest, "請求參數錯誤"),
-            KeyNotFoundException => (StatusCodes.Status404NotFound, "找不到指定的資源"),
-            UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "未授權的存取"),
-            _ => (StatusCodes.Status500InternalServerError, "伺服器內部錯誤")
+            BusinessException bEx => (bEx.StatusCode, "商業邏輯驗證失敗", bEx.ErrorCode),
+            ArgumentException => (StatusCodes.Status400BadRequest, "請求參數錯誤", ErrorCodes.InvalidParameter),
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "找不到指定的資源", ErrorCodes.ProductNotFound),
+            UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "未授權的存取", ErrorCodes.Unauthorized),
+            _ => (StatusCodes.Status500InternalServerError, "伺服器內部錯誤", ErrorCodes.InternalServerError)
         };
 
-        // 2. 分級記錄日誌：500 記錄 Error（含堆疊追蹤），4xx 僅記錄 Warning
+        // 2. 分級記錄日誌
         if (statusCode >= 500)
         {
-            _logger.LogError(exception, "發生未預期的伺服器錯誤：{Message}", exception.Message);
+            _logger.LogError(exception, "發生未預期的伺服器錯誤 [{ErrorCode}]：{Message}", errorCode, exception.Message);
         }
         else
         {
-            _logger.LogWarning("商業邏輯或請求錯誤 ({StatusCode})：{Message}", statusCode, exception.Message);
+            _logger.LogWarning("商業邏輯或請求錯誤 ({StatusCode}) [{ErrorCode}]：{Message}", statusCode, errorCode, exception.Message);
         }
 
-        // 3. 組合回傳的 ProblemDetails
-        // 4xx 屬於明確的商業提示，正式環境也應回傳給前端；500 則在正式環境隱藏細節
+        // 3. 組合 ProblemDetails 並透過 Extensions 加入自訂欄位
         var detail = (statusCode >= 500 && !_env.IsDevelopment())
             ? "系統發生未預期錯誤，請稍後再試。"
             : exception.Message;
@@ -53,7 +53,10 @@ public class GlobalExceptionHandler : IExceptionHandler
             Instance = httpContext.Request.Path
         };
 
-        // 4. 寫入回應狀態碼與 JSON
+        // Extensions 裡的鍵值會直接攤平在 JSON 最外層
+        problemDetails.Extensions["errorCode"] = errorCode;
+
+        // 4. 回傳 JSON
         httpContext.Response.StatusCode = statusCode;
         await httpContext.Response.WriteAsJsonAsync(problemDetails, cancellationToken);
 
