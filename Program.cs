@@ -10,7 +10,7 @@ using MyFirstApi.Interfaces;
 using MyFirstApi.Repositories;
 using MyFirstApi.Services;
 using MyFirstApi.Validators;
-
+using MyFirstApi.Filters;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -21,9 +21,15 @@ builder.Services.AddScoped<IProductService, ProductService>();
 // 2. 自動掃描並註冊所有繼承 AbstractValidator 的驗證器
 builder.Services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
 
-
 // 註冊 Controller
 builder.Services.AddControllers();
+
+
+// 將 ValidationFilter 套用到所有 Controller
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ValidationFilter>();
+});
 
 // 註冊 Swagger 服務
 builder.Services.AddEndpointsApiExplorer();

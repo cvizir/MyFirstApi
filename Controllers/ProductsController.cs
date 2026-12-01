@@ -11,15 +11,13 @@ namespace MyFirstApi.Controllers;
 public class ProductsController : ControllerBase
 {
     private readonly IProductService _productService;
-    private readonly IValidator<CreateProductRequest> _createValidator;
 
-    public ProductsController(
-        IProductService productService,
-        IValidator<CreateProductRequest> createValidator)
+    // 建構子不再需要注入 IValidator<CreateProductRequest>
+    public ProductsController(IProductService productService)
     {
         _productService = productService;
-        _createValidator = createValidator;
     }
+
     [Authorize]
     [HttpGet]
     public async Task<IActionResult> GetAll()
@@ -31,8 +29,6 @@ public class ProductsController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> Create(CreateProductRequest request)
     {
-        // 驗證失敗時會直接拋出 FluentValidation.ValidationException
-        await _createValidator.ValidateAndThrowAsync(request);
 
         var created = await _productService.CreateProductAsync(request);
         return Ok(created);
