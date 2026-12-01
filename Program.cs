@@ -10,6 +10,8 @@ using MyFirstApi.Interfaces;
 using MyFirstApi.Repositories;
 using MyFirstApi.Services;
 using MyFirstApi.Validators;
+using Microsoft.AspNetCore.Mvc;
+using MyFirstApi.Exceptions;
 using MyFirstApi.Filters;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -23,6 +25,45 @@ builder.Services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
 
 // 註冊 Controller
 builder.Services.AddControllers();
+
+builder.Services.AddControllers(options =>
+{
+    options.Filters.Add<ValidationFilter>();
+});
+
+// 【新增】客製化 Model Binding / JSON 反序列化錯誤的回應格式
+builder.Services.Configure<ApiBehaviorOptions>(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        // 1. 整理 ModelState 中的欄位錯誤（移除 System.Text.Json 預設帶有的 "$." 前綴）
+        var errors = context.ModelState
+            .Where(x => x.Value?.Errors.Count > 0)
+            .ToDictionary(
+                kvp => kvp.Key.StartsWith("$.") ? kvp.Key[2..] : kvp.Key,
+                kvp => kvp.Value!.Errors
+                    .Select(e => string.IsNullOrWhiteSpace(e.ErrorMessage)
+                        ? "欄位格式或型別錯誤"
+                        : e.ErrorMessage)
+                    .ToArray()
+            );
+
+        // 2. 組合與 GlobalExceptionHandler 一致的 ProblemDetails 結構
+        var problemDetails = new ProblemDetails
+        {
+            Status = StatusCodes.Status400BadRequest,
+            Title = "請求格式或型別錯誤",
+            Detail = "輸入的 JSON 格式或欄位型別不正確，請檢查 errors 欄位。",
+            Instance = context.HttpContext.Request.Path
+        };
+
+        // 統一附上 errorCode 與 errors（可依需求改用 ErrorCodes.ValidationFailed）
+        problemDetails.Extensions["errorCode"] = ErrorCodes.InvalidParameter;
+        problemDetails.Extensions["errors"] = errors;
+
+        return new BadRequestObjectResult(problemDetails);
+    };
+});
 
 
 // 將 ValidationFilter 套用到所有 Controller
