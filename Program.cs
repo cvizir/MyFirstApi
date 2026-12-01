@@ -13,6 +13,7 @@ using MyFirstApi.Validators;
 using Microsoft.AspNetCore.Mvc;
 using MyFirstApi.Exceptions;
 using MyFirstApi.Filters;
+using MyFirstApi.Dtos;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -31,12 +32,10 @@ builder.Services.AddControllers(options =>
     options.Filters.Add<ValidationFilter>();
 });
 
-// 【新增】客製化 Model Binding / JSON 反序列化錯誤的回應格式
 builder.Services.Configure<ApiBehaviorOptions>(options =>
 {
     options.InvalidModelStateResponseFactory = context =>
     {
-        // 1. 整理 ModelState 中的欄位錯誤（移除 System.Text.Json 預設帶有的 "$." 前綴）
         var errors = context.ModelState
             .Where(x => x.Value?.Errors.Count > 0)
             .ToDictionary(
@@ -48,28 +47,21 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
                     .ToArray()
             );
 
-        // 2. 組合與 GlobalExceptionHandler 一致的 ProblemDetails 結構
-        var problemDetails = new ProblemDetails
-        {
-            Status = StatusCodes.Status400BadRequest,
-            Title = "請求格式或型別錯誤",
-            Detail = "輸入的 JSON 格式或欄位型別不正確，請檢查 errors 欄位。",
-            Instance = context.HttpContext.Request.Path
-        };
+        var response = ApiResponse<object>.Fail(
+            message: "輸入的 JSON 格式或欄位型別不正確，請檢查 errors 欄位。",
+            errorCode: ErrorCodes.InvalidParameter,
+            errors: errors
+        );
 
-        // 統一附上 errorCode 與 errors（可依需求改用 ErrorCodes.ValidationFailed）
-        problemDetails.Extensions["errorCode"] = ErrorCodes.InvalidParameter;
-        problemDetails.Extensions["errors"] = errors;
-
-        return new BadRequestObjectResult(problemDetails);
+        return new BadRequestObjectResult(response);
     };
 });
-
 
 // 將 ValidationFilter 套用到所有 Controller
 builder.Services.AddControllers(options =>
 {
-    options.Filters.Add<ValidationFilter>();
+    options.Filters.Add<ValidationFilter>();         // 請求前：自動驗證
+    options.Filters.Add<ApiResponseWrapperFilter>(); // 回應前：自動包裝成功格式
 });
 
 // 註冊 Swagger 服務
